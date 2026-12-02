@@ -470,18 +470,19 @@ Módulo principal responsável pelas operações de conexão e persistência no 
 - `LIMITE_PADRAO_PAGINACAO = 100`: Quantidade padrão de itens retornados por página quando `limite` é omitido.
 - `LIMITE_MAXIMO_PAGINACAO = 500`: Teto máximo permitido por página (garante que `limite + 1` permaneça abaixo do limite padrão de 1000 linhas do PostgREST/Supabase).
 
-#### `consultar_registros_paginados(tabela: str, filtros: Optional[Dict[str, Any]] = None, filtros_in: Optional[Dict[str, Sequence[Any]]] = None, limite: int = LIMITE_PADRAO_PAGINACAO, cursor: Optional[int] = None, coluna_cursor: str = "id", coluna_data: Optional[str] = None, data_inicio: Optional[Any] = None, data_fim: Optional[Any] = None, colunas: str = "*", cliente: Optional[Client] = None) -> Dict[str, Any]`
-- **Descrição:** Realiza leitura paginada (`SELECT`) usando a estratégia **Keyset / Cursor Pagination** em ordem decrescente (`ORDER BY <coluna_cursor> DESC`, mais recentes primeiro). Quando `cursor` é informado, filtra `WHERE <coluna_cursor> < cursor`. Aplica a técnica `limite + 1` para calcular `has_next` e `next_cursor` em uma única ida ao banco, sem `COUNT` adicional.
+#### `consultar_registros_paginados(tabela: str, filtros: Optional[Dict[str, Any]] = None, filtros_in: Optional[Dict[str, Sequence[Any]]] = None, limite: int = LIMITE_PADRAO_PAGINACAO, cursor: Optional[Dict[str, Any]] = None, coluna_cursor: str = "id", coluna_ordenacao: str = "data_fato", coluna_data: Optional[str] = None, data_inicio: Optional[Any] = None, data_fim: Optional[Any] = None, colunas: str = "*", cliente: Optional[Client] = None) -> Dict[str, Any]`
+- **Descrição:** Realiza leitura paginada (`SELECT`) usando a estratégia **Keyset / Cursor Pagination com cursor composto**. A ordenação é decrescente pela coluna de ordenação (`coluna_ordenacao`, padrão `data_fato`) e, como critério de desempate, pela coluna de cursor (`coluna_cursor`, padrão `id`): `ORDER BY data_fato DESC, id DESC`. Assim, os fatos **mais recentes** vêm primeiro (e não mais os últimos registros inseridos). Quando `cursor` é informado, aplica o filtro composto `WHERE data_fato < :data OR (data_fato = :data AND id < :id)` (implementado com `.or_()` do PostgREST). Aplica a técnica `limite + 1` para calcular `has_next` e `next_cursor` em uma única ida ao banco, sem `COUNT` adicional.
 - **Parâmetros:**
   - `tabela` (`str`): Nome da tabela ou view a ser consultada.
   - `filtros` (`Optional[Dict[str, Any]]`): Dicionário de pares `{coluna: valor}` para igualdade (`WHERE coluna = valor`).
   - `filtros_in` (`Optional[Dict[str, Sequence[Any]]]`): Dicionário de pares `{coluna: sequencia}` para filtro por inclusão (`WHERE coluna IN (...)`), útil em consultas multi-tipo como `/crimes/operacionais` e `/crimes/vitimas`.
   - `limite` (`int`): Quantidade máxima de registros na página (padrão `100`, máximo `500`).
-  - `cursor` (`Optional[int]`): Valor da coluna de cursor do último item da página anterior (inteiro `> 0`); omitir na primeira página.
-  - `coluna_cursor` (`str`): Coluna inteira usada na ordenação e no cursor (padrão `'id'`).
+  - `cursor` (`Optional[Dict[str, Any]]`): **Cursor composto** com os valores da coluna de ordenação e da coluna de desempate do último item da página anterior, no formato `{"data_fato": "2026-08-20", "id": 103}`. O valor da coluna de ordenação deve ser uma string não vazia e o `id`, um inteiro `> 0`. Omitir na primeira página.
+  - `coluna_cursor` (`str`): Coluna inteira de desempate usada na ordenação e no cursor (padrão `'id'`). Deve ser única.
+  - `coluna_ordenacao` (`str`): Coluna principal da ordenação (padrão `'data_fato'`). Deve ser diferente de `coluna_cursor`.
   - `coluna_data` (`Optional[str]`): Coluna temporal para filtro de intervalo (`'data_fato'`, `'criado_em'`).
   - `data_inicio` / `data_fim` (`Optional[Any]`): Limites inclusivos (`>=` / `<=`) sobre `coluna_data`.
-  - `colunas` (`str`): Colunas selecionadas separadas por vírgula (padrão `'*'`); se explícitas, devem incluir `coluna_cursor`.
+  - `colunas` (`str`): Colunas selecionadas separadas por vírgula (padrão `'*'`); se explícitas, devem incluir `coluna_ordenacao` e `coluna_cursor`.
   - `cliente` (`Optional[Client]`): Instância opcional do cliente Supabase.
 - **Retorno:** `Dict[str, Any]` no padrão:
   ```json
@@ -489,15 +490,18 @@ Módulo principal responsável pelas operações de conexão e persistência no 
     "items": [ ... ],
     "pagination": {
       "limit": 100,
-      "next_cursor": 105420,
+      "next_cursor": { "data_fato": "2026-08-20", "id": 105420 },
       "has_next": true
     }
   }
   ```
-  (`next_cursor` é `null` quando `has_next` é `false`.)
+  (`next_cursor` é `null` quando `has_next` é `false`. Para buscar a próxima página, repasse o `next_cursor` recebido no parâmetro `cursor`.)
 - **Exceções:**
-  - `ValueError`: Se `tabela`, `coluna_cursor`, `colunas` (vazia ou sem a coluna do cursor), `limite` (fora de `1..500`, `bool` ou não inteiro), `cursor` (`<= 0`, `bool` ou não inteiro) ou `filtros_in` (vazio ou escalar) forem inválidos.
-  - `ErroOperacaoBanco`: Se ocorrer falha na execução da consulta ou se a coluna de cursor não estiver presente no retorno quando houver próxima página.
+  - `ValueError`: Se `tabela`, `coluna_cursor` ou `coluna_ordenacao` forem vazias ou iguais entre si; se `colunas` for vazia ou não incluir `coluna_ordenacao` e `coluna_cursor`; se `limite` estiver fora de `1..500` (`bool` ou não inteiro); se `cursor` não for um dicionário, não contiver as chaves de `coluna_ordenacao` e `coluna_cursor`, tiver data vazia/não textual ou `id` `<= 0`/`bool`/não inteiro; ou se `filtros_in` for vazio ou escalar.
+  - `ErroOperacaoBanco`: Se ocorrer falha na execução da consulta ou se as colunas necessárias para montar o cursor não estiverem presentes no retorno quando houver próxima página.
+
+> [!NOTE]
+> **Mudança de contrato (cursor composto):** antes, o cursor era um inteiro (`id` do último item) e a ordenação era apenas `id DESC`. Agora o cursor é um objeto `{coluna_ordenacao, coluna_cursor}` e a ordenação é `data_fato DESC, id DESC`. Cursores inteiros antigos passam a ser rejeitados com `ValueError`. Como os registros são carregados por arquivo (série histórica e corrente), ordenar só por `id` não garantia os fatos mais recentes primeiro; a ordenação por data atende ao feedback de usuários externos (avaliação de 24/11).
 
 #### `inserir_registros(tabela: str, dados: Union[Dict[str, Any], List[Dict[str, Any]]], cliente: Optional[Client] = None) -> List[Dict[str, Any]]`
 - **Descrição:** Realiza a inserção (`INSERT`) de um único registro ou de múltiplos registros em lote em uma tabela do banco.

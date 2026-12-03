@@ -840,6 +840,7 @@ def test_deve_paginar_com_cursor_composto_e_encerrar_sem_proxima_pagina():
     assert ("order", "data_fato", True) in chamadas
     assert ("order", "id", True) in chamadas
     assert ("limit", 3) in chamadas
+    assert ("lte", "data_fato", "2026-08-20") in chamadas
 
 
 def test_deve_retornar_has_next_false_quando_quantidade_for_exatamente_igual_ao_limite():
@@ -939,6 +940,7 @@ def test_deve_aplicar_filtros_combinados_e_cursor_composto_com_colunas_customiza
     assert ("order", "data_fato", True) in chamadas
     assert ("order", "codigo", True) in chamadas
     assert ("limit", 3) in chamadas
+    assert ("lte", "data_fato", "2026-08-21") in chamadas
 
 
 @pytest.mark.parametrize("tabela_invalida", ["", "   ", None])
@@ -946,7 +948,7 @@ def test_deve_rejeitar_tabela_invalida_na_paginacao(tabela_invalida):
     with pytest.raises(ValueError):
         consultar_registros_paginados(tabela=tabela_invalida)
 
-
+        
 @pytest.mark.parametrize("coluna_cursor_invalida", ["", "   ", None])
 def test_deve_rejeitar_coluna_cursor_invalida_na_paginacao(coluna_cursor_invalida):
     with pytest.raises(ValueError):
@@ -992,6 +994,9 @@ def test_deve_rejeitar_limite_invalido_na_paginacao(limite_invalido):
         {"data_fato": "", "id": 10},
         {"data_fato": "2026-08-20", "id": 0},
         {"data_fato": "2026-08-20", "id": True},
+        {"data_fato": "nao-e-data", "id": 10},
+        {"data_fato": "2026-13-45", "id": 10},
+        {"data_fato": "2026-08-20,id.gt.0", "id": 10},
     ],
 )
 def test_deve_rejeitar_cursor_composto_invalido_na_paginacao(cursor_invalido):
@@ -1000,6 +1005,34 @@ def test_deve_rejeitar_cursor_composto_invalido_na_paginacao(cursor_invalido):
             tabela="ocorrencias_crimes",
             cursor=cursor_invalido,
         )
+
+
+@pytest.mark.parametrize(
+    ("coluna_ordenacao", "valor_entrada", "valor_esperado"),
+    [
+        ("data_fato", " 2026-08-20 ", "2026-08-20"),
+        ("criado_em", "2026-11-27T03:00:00Z", "2026-11-27T03:00:00Z"),
+    ],
+)
+def test_deve_aceitar_data_com_espacos_e_timestamp_iso_no_cursor(
+    coluna_ordenacao, valor_entrada, valor_esperado
+):
+    cliente, chamadas = _criar_cliente_paginado_fake([])
+
+    consultar_registros_paginados(
+        tabela="historico_ingestoes",
+        coluna_ordenacao=coluna_ordenacao,
+        limite=5,
+        cursor={coluna_ordenacao: valor_entrada, "id": 10},
+        cliente=cliente,
+    )
+
+    assert ("lte", coluna_ordenacao, valor_esperado) in chamadas
+    assert (
+        "or_",
+        f"{coluna_ordenacao}.lt.{valor_esperado},"
+        f"and({coluna_ordenacao}.eq.{valor_esperado},id.lt.10)",
+    ) in chamadas
 
 
 @pytest.mark.parametrize(

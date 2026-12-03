@@ -208,8 +208,8 @@ View de leitura utilizada pela API FastAPI para consultar apenas ocorrências cu
 Para assegurar tempos de resposta abaixo de 50ms na API FastAPI, foram definidos os seguintes índices:
 
 ```sql
--- Busca frequente da API: filtro combinado de tipo de crime e período
-CREATE INDEX idx_crimes_tipo_data ON public.ocorrencias_crimes(tipo_crime, data_fato);
+-- Paginação global por data mais recente e desempate por id (Keyset Pagination)
+CREATE INDEX idx_crimes_data_id_desc ON public.ocorrencias_crimes(data_fato DESC, id DESC);
 
 -- Filtro territorial por município
 CREATE INDEX idx_crimes_municipio ON public.ocorrencias_crimes(municipio);
@@ -225,8 +225,8 @@ CREATE INDEX idx_informacoes_arquivo_ingestao_id ON public.informacoes_arquivo(i
 CREATE INDEX idx_api_request_logs_requested_at ON public.api_request_logs(requested_at);
 CREATE INDEX idx_api_request_logs_client_date ON public.api_request_logs(client_type, requested_at);
 
--- Otimização para consultas usando key-set
-CREATE INDEX idx_crimes_tipo_id_desc ON public.ocorrencias_crimes(tipo_crime, id DESC);
+-- Paginação e filtro combinado por tipo de crime, data mais recente e desempate por id
+CREATE INDEX idx_crimes_tipo_data_id_desc ON public.ocorrencias_crimes(tipo_crime, data_fato DESC, id DESC);
 ```
 
 ---
@@ -333,12 +333,12 @@ CREATE TABLE public.api_request_logs (
 -- 5. Criação dos Índices Estratégicos
 CREATE INDEX idx_informacoes_arquivo_ingestao_id ON public.informacoes_arquivo(ingestao_id);
 CREATE INDEX idx_crimes_arquivo_id ON public.ocorrencias_crimes(arquivo_id);
-CREATE INDEX idx_crimes_tipo_data ON public.ocorrencias_crimes(tipo_crime, data_fato);
+CREATE INDEX idx_crimes_data_id_desc ON public.ocorrencias_crimes(data_fato DESC, id DESC);
 CREATE INDEX idx_crimes_municipio ON public.ocorrencias_crimes(municipio);
 CREATE INDEX idx_crimes_ais ON public.ocorrencias_crimes(ais);
 CREATE INDEX idx_api_request_logs_requested_at ON public.api_request_logs(requested_at);
 CREATE INDEX idx_api_request_logs_client_date ON public.api_request_logs(client_type, requested_at);
-CREATE INDEX idx_crimes_tipo_id_desc ON public.ocorrencias_crimes(tipo_crime, id DESC);
+CREATE INDEX idx_crimes_tipo_data_id_desc ON public.ocorrencias_crimes(tipo_crime, data_fato DESC, id DESC);
 
 -- 6. Segurança a Nível de Linha (RLS - Row Level Security)
 ALTER TABLE public.historico_ingestoes ENABLE ROW LEVEL SECURITY;

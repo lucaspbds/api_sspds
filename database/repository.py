@@ -10,6 +10,7 @@ from database.exceptions import (
     ErroOperacaoBanco,
     VariavelAmbienteNaoEncontrada,
 )
+from datetime import date, datetime
 
 configure_logging()
 logger = logging.getLogger("database.repository")
@@ -153,6 +154,24 @@ def consultar_registros(
             e,
         )
         raise ErroOperacaoBanco("consulta", tabela, detalhe=str(e)) from e
+
+
+def _normalizar_data_cursor(valor: Any) -> str:
+    if not isinstance(valor, str) or not valor.strip():
+        raise ValueError(
+            "O valor da coluna de ordenação no cursor deve ser uma string de data válida."
+        )
+    texto = valor.strip()
+    try:
+        date.fromisoformat(texto)
+    except ValueError:
+        try:
+            datetime.fromisoformat(texto.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(
+                "O valor da coluna de ordenação no cursor deve estar no formato ISO-8601."
+            ) from exc
+    return texto
 
 
 def consultar_registros_paginados(
@@ -303,14 +322,7 @@ def consultar_registros_paginados(
         valor_data_cursor = cursor[coluna_ordenacao_normalizada]
         valor_id_cursor = cursor[coluna_cursor_normalizada]
 
-        if (
-            not isinstance(valor_data_cursor, str)
-            or not valor_data_cursor.strip()
-        ):
-            raise ValueError(
-                "O valor da coluna de ordenação no cursor deve ser uma string "
-                "de data válida."
-            )
+        data_cursor_normalizada = _normalizar_data_cursor(valor_data_cursor)
 
         if (
             isinstance(valor_id_cursor, bool)
@@ -362,7 +374,7 @@ def consultar_registros_paginados(
 
         # Paginação por cursor composto.
         if cursor is not None:
-            data_cursor = cursor[coluna_ordenacao_normalizada]
+            data_cursor = data_cursor_normalizada
             id_cursor = cursor[coluna_cursor_normalizada]
 
             condicao_cursor = (
@@ -373,7 +385,7 @@ def consultar_registros_paginados(
                 f")"
             )
 
-            query = query.or_(condicao_cursor)
+            query = query.lte(coluna_ordenacao_normalizada, data_cursor).or_(condicao_cursor)
 
         # Ordenação executada pelo PostgreSQL.
         query = (

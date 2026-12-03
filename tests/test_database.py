@@ -733,7 +733,7 @@ def test_view_deve_ocultar_ocorrencias_sem_periodo_e_exibir_apos_publicacao(
 # 11. TESTES DE CONSULTA PAGINADA (KEYSET / CURSOR PAGINATION)
 # ============================================================================
 def _criar_cliente_paginado_fake(dados_retorno):
-    """Cria um mock fluente do query builder do Supabase registrando todas as chamadas."""
+    """Cria um mock fluente do query builder do Supabase registrando as chamadas."""
     chamadas = []
 
     class QueryBuilderFake:
@@ -757,8 +757,8 @@ def _criar_cliente_paginado_fake(dados_retorno):
             chamadas.append(("lte", coluna, valor))
             return self
 
-        def lt(self, coluna, valor):
-            chamadas.append(("lt", coluna, valor))
+        def or_(self, condicao):
+            chamadas.append(("or_", condicao))
             return self
 
         def order(self, coluna, desc=False):
@@ -776,13 +776,19 @@ def _criar_cliente_paginado_fake(dados_retorno):
             return resposta
 
     cliente = MagicMock()
-    cliente.table.side_effect = lambda nome: chamadas.append(("table", nome)) or QueryBuilderFake()
+    cliente.table.side_effect = (
+        lambda nome: chamadas.append(("table", nome)) or QueryBuilderFake()
+    )
     return cliente, chamadas
 
 
-def test_deve_paginar_primeira_pagina_desc_e_retornar_next_cursor():
-    """Sem cursor e com limite+1 registros retornados, devolve has_next=True e next_cursor do último item."""
-    dados_banco = [{"id": 103}, {"id": 102}, {"id": 101}]
+def test_deve_paginar_primeira_pagina_desc_e_retornar_cursor_composto():
+    """Sem cursor, ordena por data_fato/id e devolve cursor composto do último item."""
+    dados_banco = [
+        {"id": 103, "data_fato": "2026-08-20"},
+        {"id": 102, "data_fato": "2026-08-20"},
+        {"id": 101, "data_fato": "2026-08-19"},
+    ]
     cliente, chamadas = _criar_cliente_paginado_fake(dados_banco)
 
     resultado = consultar_registros_paginados(
@@ -792,47 +798,56 @@ def test_deve_paginar_primeira_pagina_desc_e_retornar_next_cursor():
     )
 
     assert resultado == {
-        "items": [{"id": 103}, {"id": 102}],
+        "items": dados_banco[:2],
         "pagination": {
             "limit": 2,
-            "next_cursor": 102,
+            "next_cursor": {"data_fato": "2026-08-20", "id": 102},
             "has_next": True,
         },
     }
     assert ("table", "ocorrencias_crimes") in chamadas
+    assert ("order", "data_fato", True) in chamadas
     assert ("order", "id", True) in chamadas
     assert ("limit", 3) in chamadas
-    assert not any(c[0] == "lt" for c in chamadas)
+    assert not any(c[0] == "or_" for c in chamadas)
 
 
-def test_deve_paginar_com_cursor_e_encerrar_quando_nao_houver_proxima_pagina():
-    """Com cursor, aplica lt(coluna_cursor, cursor) e devolve has_next=False quando retorna < limite+1."""
-    dados_banco = [{"id": 101}]
+def test_deve_paginar_com_cursor_composto_e_encerrar_sem_proxima_pagina():
+    """Aplica o filtro lexicográfico por data_fato/id ao receber cursor composto."""
+    dados_banco = [{"id": 101, "data_fato": "2026-08-19"}]
     cliente, chamadas = _criar_cliente_paginado_fake(dados_banco)
+    cursor = {"data_fato": "2026-08-20", "id": 102}
 
     resultado = consultar_registros_paginados(
         tabela="ocorrencias_crimes",
         limite=2,
-        cursor=102,
+        cursor=cursor,
         cliente=cliente,
     )
 
     assert resultado == {
-        "items": [{"id": 101}],
+        "items": dados_banco,
         "pagination": {
             "limit": 2,
             "next_cursor": None,
             "has_next": False,
         },
     }
-    assert ("lt", "id", 102) in chamadas
+    assert (
+        "or_",
+        "data_fato.lt.2026-08-20,and(data_fato.eq.2026-08-20,id.lt.102)",
+    ) in chamadas
+    assert ("order", "data_fato", True) in chamadas
     assert ("order", "id", True) in chamadas
     assert ("limit", 3) in chamadas
 
 
 def test_deve_retornar_has_next_false_quando_quantidade_for_exatamente_igual_ao_limite():
     """Fronteira exata (len(dados) == limite): não há próxima página."""
-    dados_banco = [{"id": 20}, {"id": 19}]
+    dados_banco = [
+        {"id": 20, "data_fato": "2026-08-20"},
+        {"id": 19, "data_fato": "2026-08-19"},
+    ]
     cliente, _ = _criar_cliente_paginado_fake(dados_banco)
 
     resultado = consultar_registros_paginados(
@@ -870,7 +885,7 @@ def test_deve_retornar_lista_vazia_e_paginacao_encerrada_quando_nao_houver_regis
 
 
 def test_deve_usar_limite_padrao_quando_limite_for_omitido():
-    """Sem informar limite, usa LIMITE_PADRAO_PAGINACAO (100) e solicita 101 linhas."""
+    """Sem informar limite, usa o padrão e solicita uma linha adicional."""
     cliente, chamadas = _criar_cliente_paginado_fake([])
 
     resultado = consultar_registros_paginados(
@@ -882,12 +897,12 @@ def test_deve_usar_limite_padrao_quando_limite_for_omitido():
     assert ("limit", LIMITE_PADRAO_PAGINACAO + 1) in chamadas
 
 
-def test_deve_aplicar_filtros_combinados_in_datas_colunas_e_coluna_cursor_customizada():
-    """Valida eq, in_, gte/lte, lt, colunas específicas e coluna_cursor customizada."""
+def test_deve_aplicar_filtros_combinados_e_cursor_composto_com_colunas_customizadas():
+    """Valida filtros, intervalo de datas, seleção e cursor composto customizados."""
     dados_banco = [
-        {"codigo": 50, "municipio": "Fortaleza"},
-        {"codigo": 40, "municipio": "Sobral"},
-        {"codigo": 30, "municipio": "Caucaia"},
+        {"codigo": 50, "data_fato": "2026-08-20", "municipio": "Fortaleza"},
+        {"codigo": 40, "data_fato": "2026-08-19", "municipio": "Sobral"},
+        {"codigo": 30, "data_fato": "2026-08-18", "municipio": "Caucaia"},
     ]
     cliente, chamadas = _criar_cliente_paginado_fake(dados_banco)
 
@@ -896,27 +911,32 @@ def test_deve_aplicar_filtros_combinados_in_datas_colunas_e_coluna_cursor_custom
         filtros={"municipio": "Fortaleza"},
         filtros_in={"tipo_crime": ("FURTO", "CVP")},
         limite=2,
-        cursor=60,
+        cursor={"data_fato": "2026-08-21", "codigo": 60},
         coluna_cursor="codigo",
+        coluna_ordenacao="data_fato",
         coluna_data="data_fato",
         data_inicio="2026-01-01",
         data_fim="2026-12-31",
-        colunas="codigo, municipio",
+        colunas="codigo, data_fato, municipio",
         cliente=cliente,
     )
 
     assert resultado["items"] == dados_banco[:2]
     assert resultado["pagination"] == {
         "limit": 2,
-        "next_cursor": 40,
+        "next_cursor": {"data_fato": "2026-08-19", "codigo": 40},
         "has_next": True,
     }
-    assert ("select", "codigo, municipio") in chamadas
+    assert ("select", "codigo, data_fato, municipio") in chamadas
     assert ("eq", "municipio", "Fortaleza") in chamadas
     assert ("in_", "tipo_crime", ["FURTO", "CVP"]) in chamadas
     assert ("gte", "data_fato", "2026-01-01") in chamadas
     assert ("lte", "data_fato", "2026-12-31") in chamadas
-    assert ("lt", "codigo", 60) in chamadas
+    assert (
+        "or_",
+        "data_fato.lt.2026-08-21,and(data_fato.eq.2026-08-21,codigo.lt.60)",
+    ) in chamadas
+    assert ("order", "data_fato", True) in chamadas
     assert ("order", "codigo", True) in chamadas
     assert ("limit", 3) in chamadas
 
@@ -936,6 +956,15 @@ def test_deve_rejeitar_coluna_cursor_invalida_na_paginacao(coluna_cursor_invalid
         )
 
 
+@pytest.mark.parametrize("coluna_ordenacao_invalida", ["", "   ", None])
+def test_deve_rejeitar_coluna_ordenacao_invalida_na_paginacao(coluna_ordenacao_invalida):
+    with pytest.raises(ValueError):
+        consultar_registros_paginados(
+            tabela="ocorrencias_crimes",
+            coluna_ordenacao=coluna_ordenacao_invalida,
+        )
+
+
 @pytest.mark.parametrize(
     "limite_invalido",
     [0, -1, LIMITE_MAXIMO_PAGINACAO + 1, True, False, 1.5, "10", None],
@@ -948,8 +977,24 @@ def test_deve_rejeitar_limite_invalido_na_paginacao(limite_invalido):
         )
 
 
-@pytest.mark.parametrize("cursor_invalido", [0, -1, True, False, 1.5, "10"])
-def test_deve_rejeitar_cursor_invalido_na_paginacao(cursor_invalido):
+@pytest.mark.parametrize(
+    "cursor_invalido",
+    [
+        0,
+        -1,
+        True,
+        False,
+        1.5,
+        "10",
+        {},
+        {"data_fato": "2026-08-20"},
+        {"id": 10},
+        {"data_fato": "", "id": 10},
+        {"data_fato": "2026-08-20", "id": 0},
+        {"data_fato": "2026-08-20", "id": True},
+    ],
+)
+def test_deve_rejeitar_cursor_composto_invalido_na_paginacao(cursor_invalido):
     with pytest.raises(ValueError):
         consultar_registros_paginados(
             tabela="ocorrencias_crimes",
@@ -975,8 +1020,13 @@ def test_deve_rejeitar_filtros_in_invalido_na_paginacao(filtros_in_invalido):
         )
 
 
-@pytest.mark.parametrize("colunas_invalida", ["", "   ", "municipio,data_fato"])
-def test_deve_rejeitar_colunas_invalidas_ou_sem_cursor_na_paginacao(colunas_invalida):
+@pytest.mark.parametrize(
+    "colunas_invalida",
+    ["", "   ", "municipio", "municipio,id"],
+)
+def test_deve_rejeitar_colunas_invalidas_ou_sem_colunas_do_cursor_na_paginacao(
+    colunas_invalida,
+):
     with pytest.raises(ValueError):
         consultar_registros_paginados(
             tabela="ocorrencias_crimes",
@@ -1002,10 +1052,14 @@ def test_deve_lancar_erro_operacao_banco_quando_consulta_paginada_falhar(caplog)
     assert any(record.levelname == "ERROR" for record in caplog.records)
 
 
-def test_deve_lancar_erro_operacao_banco_quando_cursor_nao_vier_no_retorno(caplog):
-    """Se has_next=True mas o último item não contém a coluna_cursor, lança ErroOperacaoBanco."""
-    dados_sem_id = [{"municipio": "Fortaleza"}, {"municipio": "Sobral"}, {"municipio": "Caucaia"}]
-    cliente, _ = _criar_cliente_paginado_fake(dados_sem_id)
+def test_deve_lancar_erro_operacao_banco_quando_colunas_do_cursor_nao_vierem_no_retorno(caplog):
+    """Se has_next=True mas faltar data_fato ou id no último item, lança ErroOperacaoBanco."""
+    dados_sem_colunas_cursor = [
+        {"municipio": "Fortaleza"},
+        {"municipio": "Sobral"},
+        {"municipio": "Caucaia"},
+    ]
+    cliente, _ = _criar_cliente_paginado_fake(dados_sem_colunas_cursor)
 
     with caplog.at_level(logging.ERROR):
         with pytest.raises(ErroOperacaoBanco) as contexto:
@@ -1017,13 +1071,13 @@ def test_deve_lancar_erro_operacao_banco_quando_cursor_nao_vier_no_retorno(caplo
 
     assert contexto.value.operacao == "consulta_paginada"
     assert contexto.value.tabela == "ocorrencias_crimes"
-    assert "coluna de cursor" in str(contexto.value)
+    assert "colunas necessárias para montar o cursor" in str(contexto.value)
     assert any(record.levelname == "ERROR" for record in caplog.records)
 
 
 @pytest.mark.database
-def test_deve_percorrer_todas_as_paginas_em_ordem_desc_sem_duplicatas(banco_local):
-    """Integração: insere 5 ocorrências e percorre todas as páginas com limite=2 em ordem DESC."""
+def test_deve_percorrer_todas_as_paginas_em_ordem_global_sem_duplicatas(banco_local):
+    """Integração: percorre páginas ordenadas por data_fato DESC e id DESC."""
     hash_unico = hashlib.sha256(str(uuid.uuid4()).encode()).hexdigest()
     id_arquivo = None
     try:
@@ -1046,13 +1100,29 @@ def test_deve_percorrer_todas_as_paginas_em_ordem_desc_sem_duplicatas(banco_loca
                     "arquivo_id": id_arquivo,
                     "tipo_crime": "cvli",
                     "municipio": f"Municipio {i}",
-                    "data_fato": f"2026-05-0{i}",
+                    # Duas ocorrências compartilham a mesma data para testar o desempate por id.
+                    "data_fato": data_fato,
                 }
-                for i in range(1, 6)
+                for i, data_fato in enumerate(
+                    (
+                        "2026-05-01",
+                        "2026-05-02",
+                        "2026-05-02",
+                        "2026-05-03",
+                        "2026-05-04",
+                    ),
+                    start=1,
+                )
             ],
             cliente=banco_local,
         )
-        ids_esperados = sorted((r["id"] for r in inseridos), reverse=True)
+
+        registros_esperados = sorted(
+            inseridos,
+            key=lambda registro: (registro["data_fato"], registro["id"]),
+            reverse=True,
+        )
+        ids_esperados = [registro["id"] for registro in registros_esperados]
 
         p1 = consultar_registros_paginados(
             tabela="ocorrencias_crimes",
@@ -1063,7 +1133,10 @@ def test_deve_percorrer_todas_as_paginas_em_ordem_desc_sem_duplicatas(banco_loca
         assert len(p1["items"]) == 2
         assert p1["pagination"]["limit"] == 2
         assert p1["pagination"]["has_next"] is True
-        assert p1["pagination"]["next_cursor"] == p1["items"][-1]["id"]
+        assert p1["pagination"]["next_cursor"] == {
+            "data_fato": p1["items"][-1]["data_fato"],
+            "id": p1["items"][-1]["id"],
+        }
 
         p2 = consultar_registros_paginados(
             tabela="ocorrencias_crimes",
@@ -1074,7 +1147,10 @@ def test_deve_percorrer_todas_as_paginas_em_ordem_desc_sem_duplicatas(banco_loca
         )
         assert len(p2["items"]) == 2
         assert p2["pagination"]["has_next"] is True
-        assert p2["pagination"]["next_cursor"] == p2["items"][-1]["id"]
+        assert p2["pagination"]["next_cursor"] == {
+            "data_fato": p2["items"][-1]["data_fato"],
+            "id": p2["items"][-1]["id"],
+        }
 
         p3 = consultar_registros_paginados(
             tabela="ocorrencias_crimes",
@@ -1087,8 +1163,25 @@ def test_deve_percorrer_todas_as_paginas_em_ordem_desc_sem_duplicatas(banco_loca
         assert p3["pagination"]["has_next"] is False
         assert p3["pagination"]["next_cursor"] is None
 
-        ids_recebidos = [item["id"] for pagina in (p1, p2, p3) for item in pagina["items"]]
+        registros_recebidos = [
+            item
+            for pagina in (p1, p2, p3)
+            for item in pagina["items"]
+        ]
+        ids_recebidos = [item["id"] for item in registros_recebidos]
+
         assert ids_recebidos == ids_esperados
+        assert len(ids_recebidos) == len(set(ids_recebidos))
+        assert [
+            (item["data_fato"], item["id"])
+            for item in registros_recebidos
+        ] == sorted(
+            (
+                (item["data_fato"], item["id"])
+                for item in registros_recebidos
+            ),
+            reverse=True,
+        )
     finally:
         if id_arquivo is not None:
             excluir_arquivo(id_arquivo=id_arquivo, cliente=banco_local)
@@ -1096,7 +1189,7 @@ def test_deve_percorrer_todas_as_paginas_em_ordem_desc_sem_duplicatas(banco_loca
 
 @pytest.mark.database
 def test_deve_paginar_view_publicada_com_filtros_in(banco_local):
-    """Integração: pagina vw_ocorrencias_publicadas combinando filtros de igualdade e filtros_in."""
+    """Integração: pagina a view combinando filtros e ordenação por data_fato/id."""
     hash_unico = hashlib.sha256(str(uuid.uuid4()).encode()).hexdigest()
     id_arquivo = None
     try:
@@ -1116,9 +1209,24 @@ def test_deve_paginar_view_publicada_com_filtros_in(banco_local):
         inserir_registros(
             tabela="ocorrencias_crimes",
             dados=[
-                {"arquivo_id": id_arquivo, "tipo_crime": "FURTO", "municipio": "Fortaleza", "data_fato": "2026-06-01"},
-                {"arquivo_id": id_arquivo, "tipo_crime": "CVP", "municipio": "Caucaia", "data_fato": "2026-06-02"},
-                {"arquivo_id": id_arquivo, "tipo_crime": "INCENDIO", "municipio": "Sobral", "data_fato": "2026-06-03"},
+                {
+                    "arquivo_id": id_arquivo,
+                    "tipo_crime": "FURTO",
+                    "municipio": "Fortaleza",
+                    "data_fato": "2026-06-01",
+                },
+                {
+                    "arquivo_id": id_arquivo,
+                    "tipo_crime": "CVP",
+                    "municipio": "Caucaia",
+                    "data_fato": "2026-06-02",
+                },
+                {
+                    "arquivo_id": id_arquivo,
+                    "tipo_crime": "INCENDIO",
+                    "municipio": "Sobral",
+                    "data_fato": "2026-06-03",
+                },
             ],
             cliente=banco_local,
         )
@@ -1137,8 +1245,17 @@ def test_deve_paginar_view_publicada_com_filtros_in(banco_local):
             "has_next": False,
         }
         assert len(pagina["items"]) == 2
-        assert pagina["items"][0]["id"] > pagina["items"][1]["id"]
-        assert {item["tipo_crime"] for item in pagina["items"]} == {"FURTO", "CVP"}
+        assert [item["tipo_crime"] for item in pagina["items"]] == ["CVP", "FURTO"]
+        assert [
+            (item["data_fato"], item["id"])
+            for item in pagina["items"]
+        ] == sorted(
+            (
+                (item["data_fato"], item["id"])
+                for item in pagina["items"]
+            ),
+            reverse=True,
+        )
     finally:
         if id_arquivo is not None:
             excluir_arquivo(id_arquivo=id_arquivo, cliente=banco_local)

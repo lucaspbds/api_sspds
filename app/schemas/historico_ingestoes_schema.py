@@ -3,7 +3,18 @@ from typing import List, Optional
 
 from pydantic import BaseModel
 
-from app.schemas.consulta_schema import PaginationMeta
+
+class CursorHistoricoSchema(BaseModel):
+    """Cursor composto do histórico (`ORDER BY criado_em DESC, id DESC`)."""
+    criado_em: datetime
+    id: int
+
+
+class PaginationMetaHistorico(BaseModel):
+    """Metadados de paginação de `/historico-ingestoes/` (independente dos de crimes)."""
+    limit: int
+    next_cursor: Optional[CursorHistoricoSchema] = None
+    has_next: bool
 
 
 class HistoricoIngestaoResponse(BaseModel):
@@ -20,4 +31,4 @@ class HistoricoIngestaoResponse(BaseModel):
 
 class HistoricoIngestaoPaginadoResponse(BaseModel):
     items: List[HistoricoIngestaoResponse]
-    pagination: PaginationMeta
+    pagination: PaginationMetaHistorico

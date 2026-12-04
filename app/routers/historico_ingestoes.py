@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -64,11 +64,24 @@ LimitParam = Annotated[
     ),
 ]
 
-CursorParam = Annotated[
+CursorCriadoEmParam = Annotated[
+    Optional[datetime],
+    Query(
+        description=(
+            "Componente temporal do cursor: `next_cursor.criado_em` da página anterior "
+            "(ISO 8601, ex.: 2026-11-27T11:42:22.453124Z). Deve ser enviado junto com `cursor_id`."
+        ),
+    ),
+]
+
+CursorIdParam = Annotated[
     Optional[int],
     Query(
         gt=0,
-        description="Cursor keyset (id do último item da página anterior em ordem decrescente)",
+        description=(
+            "Componente de desempate do cursor: `next_cursor.id` da página anterior. "
+            "Deve ser enviado junto com `cursor_criado_em`."
+        ),
     ),
 ]
 
@@ -78,8 +91,9 @@ CursorParam = Annotated[
     response_model=HistoricoIngestaoPaginadoResponse,
     summary="Listar histórico de ingestões",
     description=(
-        "Consulta os registros de execuções da tabela `historico_ingestoes` com paginação keyset. "
-        "Permite filtrar por status e por data de criação (`criado_em`)."
+        "Consulta os registros de execuções da tabela `historico_ingestoes` com paginação por cursor "
+        "composto (`ORDER BY criado_em DESC, id DESC`). Permite filtrar por status e por data de criação "
+        "(`criado_em`). Para a próxima página, envie `cursor_criado_em` e `cursor_id` com os valores de `next_cursor`."
     ),
     responses=_respostas("Nenhum registro de histórico de ingestão encontrado com os filtros fornecidos."),
 )
@@ -92,15 +106,18 @@ def listar_historico_ingestoes(
         None,
         description="Filtrar pela data de criação (`criado_em`, dia inteiro em UTC) no formato AAAA-MM-DD",
     ),
-    cursor: CursorParam = None,
+    cursor_criado_em: CursorCriadoEmParam = None,
+    cursor_id: CursorIdParam = None,
     limit: LimitParam = LIMITE_PADRAO_PAGINACAO,
 ):
-    """Lista as execuções da ingestão, da mais recente para a mais antiga (`id DESC`)."""
+    """Lista as execuções da ingestão, da mais recente para a mais antiga (`criado_em DESC, id DESC`)."""
     try:
+        # O service valida o envio conjunto de cursor_criado_em e cursor_id.
         pagina = HistoricoIngestoesService.listar_historico(
             status=status,
             data=data,
-            cursor=cursor,
+            cursor_criado_em=cursor_criado_em,
+            cursor_id=cursor_id,
             limit=limit,
         )
     except ValueError as exc:

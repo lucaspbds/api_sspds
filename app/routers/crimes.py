@@ -96,11 +96,24 @@ LimitParam = Annotated[
     ),
 ]
 
-CursorParam = Annotated[
+CursorDataFatoParam = Annotated[
+    Optional[date],
+    Query(
+        description=(
+            "Componente de data do cursor: `next_cursor.data_fato` da página anterior (AAAA-MM-DD). "
+            "Deve ser enviado junto com `cursor_id`."
+        ),
+    ),
+]
+
+CursorIdParam = Annotated[
     Optional[int],
     Query(
         gt=0,
-        description="Cursor keyset (id do último item da página anterior em ordem decrescente)",
+        description=(
+            "Componente de desempate do cursor: `next_cursor.id` da página anterior. "
+            "Deve ser enviado junto com `cursor_data_fato`."
+        ),
     ),
 ]
 
@@ -114,16 +127,26 @@ def _validar_periodo(data_inicio: Optional[date], data_fim: Optional[date]) -> N
         )
 
 
+def _validar_cursor(cursor_data_fato: Optional[date], cursor_id: Optional[int]) -> None:
+    """Rejeita com 422 um cursor em que só um dos dois componentes foi informado."""
+    if (cursor_data_fato is None) != (cursor_id is None):
+        raise HTTPException(
+            status_code=422,
+            detail="Os parâmetros 'cursor_data_fato' e 'cursor_id' devem ser informados juntos.",
+        )
+
+
 # 1. Rota Geral de Consulta (Busca unificada na tabela do banco com filtros)
 @router.get(
     "/",
     response_model=CrimeGeralPaginadoResponse,
     summary="Listar e filtrar ocorrências de crimes",
     description=(
-        "Retorna uma resposta paginada por cursor (`id DESC`) com `items` e `pagination` "
-        "(`limit`, `next_cursor`, `has_next`), permitindo filtrar por município, tipo de crime, "
+        "Retorna uma resposta paginada por cursor composto (`data_fato DESC, id DESC`) com `items` e "
+        "`pagination` (`limit`, `next_cursor`, `has_next`), permitindo filtrar por município, tipo de crime, "
         "AIS, natureza, meio empregado, perfil da vítima (gênero e raça), dia da semana, "
-        "tipo de entorpecente e período de datas (`data_fato`, inclusivo)."
+        "tipo de entorpecente e período de datas (`data_fato`, inclusivo). "
+        "Para a próxima página, envie `cursor_data_fato` e `cursor_id` com os valores de `next_cursor`."
     ),
     responses=_respostas("Nenhum crime encontrado com os filtros fornecidos.", _EXEMPLO_422_DATA),
 )
@@ -145,13 +168,15 @@ def listar_crimes_geral(
     tipo_entorpecente: Optional[str] = Query(None, max_length=100, description="Filtrar por tipo de entorpecente"),
     data_inicio: Optional[date] = Query(None, description="Data inicial (inclusiva) no formato AAAA-MM-DD"),
     data_fim: Optional[date] = Query(None, description="Data final (inclusiva) no formato AAAA-MM-DD"),
-    cursor: CursorParam = None,
+    cursor_data_fato: CursorDataFatoParam = None,
+    cursor_id: CursorIdParam = None,
     limit: LimitParam = LIMITE_PADRAO_PAGINACAO,
 ):
     """
     Endpoint flexível de consulta unificada de crimes com suporte a múltiplos filtros opcionais.
     """
     _validar_periodo(data_inicio, data_fim)
+    _validar_cursor(cursor_data_fato, cursor_id)
 
     pagina = CrimeService.listar_com_filtros(
         municipio=municipio,
@@ -165,7 +190,8 @@ def listar_crimes_geral(
         tipo_entorpecente=tipo_entorpecente,
         data_inicio=data_inicio,
         data_fim=data_fim,
-        cursor=cursor,
+        cursor_data_fato=cursor_data_fato,
+        cursor_id=cursor_id,
         limit=limit,
     )
     if not pagina["items"]:
@@ -199,7 +225,8 @@ def listar_cvli(
     vitima_escolaridade: Optional[str] = Query(None, max_length=100, description="Filtrar pela escolaridade da vítima"),
     data_inicio: Optional[date] = Query(None, description="Data inicial (inclusiva) no formato AAAA-MM-DD"),
     data_fim: Optional[date] = Query(None, description="Data final (inclusiva) no formato AAAA-MM-DD"),
-    cursor: CursorParam = None,
+    cursor_data_fato: CursorDataFatoParam = None,
+    cursor_id: CursorIdParam = None,
     limit: LimitParam = LIMITE_PADRAO_PAGINACAO,
 ):
     """
@@ -207,6 +234,7 @@ def listar_cvli(
     Se o parâmetro 'limit' não for informado, usa o limite padrão de paginação.
     """
     _validar_periodo(data_inicio, data_fim)
+    _validar_cursor(cursor_data_fato, cursor_id)
 
     pagina = CrimeService.listar_por_tipo(
         tipo=TIPO_CVLI,
@@ -221,7 +249,8 @@ def listar_cvli(
         vitima_escolaridade=vitima_escolaridade,
         data_inicio=data_inicio,
         data_fim=data_fim,
-        cursor=cursor,
+        cursor_data_fato=cursor_data_fato,
+        cursor_id=cursor_id,
         limit=limit,
     )
     if not pagina["items"]:
@@ -258,13 +287,15 @@ def listar_preconceito(
     vitima_escolaridade: Optional[str] = Query(None, max_length=100, description="Filtrar pela escolaridade da vítima"),
     data_inicio: Optional[date] = Query(None, description="Data inicial (inclusiva) no formato AAAA-MM-DD"),
     data_fim: Optional[date] = Query(None, description="Data final (inclusiva) no formato AAAA-MM-DD"),
-    cursor: CursorParam = None,
+    cursor_data_fato: CursorDataFatoParam = None,
+    cursor_id: CursorIdParam = None,
     limit: LimitParam = LIMITE_PADRAO_PAGINACAO,
 ):
     """
     Lista ocorrências de crimes de preconceito.
     """
     _validar_periodo(data_inicio, data_fim)
+    _validar_cursor(cursor_data_fato, cursor_id)
 
     pagina = CrimeService.listar_por_tipo(
         tipo=TIPO_PRECONCEITO,
@@ -280,7 +311,8 @@ def listar_preconceito(
         vitima_escolaridade=vitima_escolaridade,
         data_inicio=data_inicio,
         data_fim=data_fim,
-        cursor=cursor,
+        cursor_data_fato=cursor_data_fato,
+        cursor_id=cursor_id,
         limit=limit,
     )
     if not pagina["items"]:
@@ -312,13 +344,15 @@ def listar_operacionais(
     dia_semana: Optional[str] = Query(None, max_length=30, description="Filtrar por dia da semana"),
     data_inicio: Optional[date] = Query(None, description="Data inicial (inclusiva) no formato AAAA-MM-DD"),
     data_fim: Optional[date] = Query(None, description="Data final (inclusiva) no formato AAAA-MM-DD"),
-    cursor: CursorParam = None,
+    cursor_data_fato: CursorDataFatoParam = None,
+    cursor_id: CursorIdParam = None,
     limit: LimitParam = LIMITE_PADRAO_PAGINACAO,
 ):
     """
     Lista ocorrências de crimes operacionais (Furto e CVP).
     """
     _validar_periodo(data_inicio, data_fim)
+    _validar_cursor(cursor_data_fato, cursor_id)
 
     pagina = CrimeService.listar_por_tipos(
         tipos=TIPOS_OPERACIONAIS,
@@ -327,7 +361,8 @@ def listar_operacionais(
         dia_semana=dia_semana,
         data_inicio=data_inicio,
         data_fim=data_fim,
-        cursor=cursor,
+        cursor_data_fato=cursor_data_fato,
+        cursor_id=cursor_id,
         limit=limit,
     )
     if not pagina["items"]:
@@ -363,13 +398,15 @@ def listar_crimes_com_vitima(
     vitima_escolaridade: Optional[str] = Query(None, max_length=100, description="Filtrar pela escolaridade da vítima"),
     data_inicio: Optional[date] = Query(None, description="Data inicial (inclusiva) no formato AAAA-MM-DD"),
     data_fim: Optional[date] = Query(None, description="Data final (inclusiva) no formato AAAA-MM-DD"),
-    cursor: CursorParam = None,
+    cursor_data_fato: CursorDataFatoParam = None,
+    cursor_id: CursorIdParam = None,
     limit: LimitParam = LIMITE_PADRAO_PAGINACAO,
 ):
     """
     Lista ocorrências de crimes com perfil de vítima (Maria da Penha, Sexuais, Indígenas).
     """
     _validar_periodo(data_inicio, data_fim)
+    _validar_cursor(cursor_data_fato, cursor_id)
 
     pagina = CrimeService.listar_por_tipos(
         tipos=TIPOS_COM_VITIMA,
@@ -382,7 +419,8 @@ def listar_crimes_com_vitima(
         vitima_escolaridade=vitima_escolaridade,
         data_inicio=data_inicio,
         data_fim=data_fim,
-        cursor=cursor,
+        cursor_data_fato=cursor_data_fato,
+        cursor_id=cursor_id,
         limit=limit,
     )
     if not pagina["items"]:

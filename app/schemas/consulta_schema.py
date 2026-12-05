@@ -3,9 +3,16 @@ from typing import List, Optional
 from pydantic import BaseModel, ConfigDict
 
 
+class CursorCrimeSchema(BaseModel):
+    """Cursor composto das consultas de crimes (`ORDER BY data_fato DESC, id DESC`)."""
+    data_fato: date
+    id: int
+
+
 class PaginationMeta(BaseModel):
+    """Metadados de paginação das rotas `/crimes/*`."""
     limit: int
-    next_cursor: Optional[int] = None
+    next_cursor: Optional[CursorCrimeSchema] = None
     has_next: bool
 
 

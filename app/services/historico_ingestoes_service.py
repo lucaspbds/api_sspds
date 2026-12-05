@@ -28,12 +28,34 @@ def _parse_data_br_ou_iso(valor: Optional[str]) -> Optional[date]:
     )
 
 
+def _montar_cursor(
+    cursor_criado_em: Optional[datetime], cursor_id: Optional[int]
+) -> Optional[Dict[str, Any]]:
+    """
+    Monta o cursor composto esperado por `consultar_registros_paginados`
+    (`{"criado_em": <ISO 8601>, "id": <int>}`).
+
+    Retorna `None` na primeira página (nenhum componente informado) e lança
+    `ValueError` se só um dos dois for informado ou se `cursor_id <= 0`.
+    """
+    if cursor_criado_em is None and cursor_id is None:
+        return None
+    if cursor_criado_em is None or cursor_id is None:
+        raise ValueError(
+            "Os parâmetros 'cursor_criado_em' e 'cursor_id' devem ser informados juntos."
+        )
+    if cursor_id <= 0:
+        raise ValueError("O parâmetro 'cursor_id' deve ser um inteiro positivo.")
+    return {COLUNA_DATA_CRIADO_EM: cursor_criado_em.isoformat(), "id": cursor_id}
+
+
 class HistoricoIngestoesService:
     @staticmethod
     def listar_historico(
         status: Optional[str] = None,
         data: Optional[Union[date, str]] = None,
-        cursor: Optional[int] = None,
+        cursor_criado_em: Optional[datetime] = None,
+        cursor_id: Optional[int] = None,
         limit: Optional[int] = None,
     ) -> Dict[str, Any]:
         filtros: Dict[str, Any] = {}
@@ -52,8 +74,7 @@ class HistoricoIngestoesService:
         limite_efetivo = LIMITE_PADRAO_PAGINACAO if limit is None else limit
         if limite_efetivo <= 0:
             raise ValueError("O parâmetro 'limit' deve ser um inteiro positivo.")
-        if cursor is not None and cursor <= 0:
-            raise ValueError("O parâmetro 'cursor' deve ser um inteiro positivo.")
+        cursor = _montar_cursor(cursor_criado_em, cursor_id)
 
         # ---- normalização da data (aceita date ou string BR/ISO) ----
         data_normalizada: Optional[date]
@@ -72,12 +93,14 @@ class HistoricoIngestoesService:
                 data_normalizada, time.max, tzinfo=timezone.utc
             ).isoformat()
 
+        # Ordenação: criado_em DESC, id DESC (nunca `data_fato`, que não existe aqui).
         return consultar_registros_paginados(
             tabela=TABELA_HISTORICO_INGESTOES,
             filtros=filtros or None,
             limite=limite_efetivo,
             cursor=cursor,
             coluna_cursor="id",
+            coluna_ordenacao=COLUNA_DATA_CRIADO_EM,
             coluna_data=COLUNA_DATA_CRIADO_EM if data_normalizada is not None else None,
             data_inicio=data_inicio,
             data_fim=data_fim,

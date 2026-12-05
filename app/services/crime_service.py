@@ -53,24 +53,46 @@ def _normalizar_tipo(valor: Optional[str]) -> Optional[str]:
     return texto or None
 
 
+def _montar_cursor(
+    cursor_data_fato: Optional[date], cursor_id: Optional[int]
+) -> Optional[Dict[str, Any]]:
+    """
+    Monta o cursor composto esperado por `consultar_registros_paginados`
+    (`{"data_fato": "AAAA-MM-DD", "id": <int>}`).
+
+    Retorna `None` na primeira página (nenhum componente informado) e lança
+    `ValueError` se só um dos dois for informado ou se `cursor_id <= 0`.
+    """
+    if cursor_data_fato is None and cursor_id is None:
+        return None
+    if cursor_data_fato is None or cursor_id is None:
+        raise ValueError(
+            "Os parâmetros 'cursor_data_fato' e 'cursor_id' devem ser informados juntos."
+        )
+    if cursor_id <= 0:
+        raise ValueError("O parâmetro 'cursor_id' deve ser um inteiro positivo.")
+    return {COLUNA_DATA: cursor_data_fato.isoformat(), "id": cursor_id}
+
+
 def _consultar(
     *,
     filtros: Optional[Dict[str, Any]] = None,
     tipos: Optional[Sequence[str]] = None,
     data_inicio: Optional[date] = None,
     data_fim: Optional[date] = None,
-    cursor: Optional[int] = None,
+    cursor_data_fato: Optional[date] = None,
+    cursor_id: Optional[int] = None,
     limite: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
-    Executa a consulta paginada por cursor em `vw_ocorrencias_publicadas`
-    via `database.repository.consultar_registros_paginados`.
+    Executa a consulta paginada por cursor composto em `vw_ocorrencias_publicadas`
+    via `database.repository.consultar_registros_paginados`
+    (`ORDER BY data_fato DESC, id DESC`).
     """
     limite_efetivo = LIMITE_PADRAO_PAGINACAO if limite is None else limite
     if limite_efetivo <= 0:
         raise ValueError("O limite da consulta deve ser maior que zero.")
-    if cursor is not None and cursor <= 0:
-        raise ValueError("O parâmetro 'cursor' deve ser um inteiro positivo.")
+    cursor = _montar_cursor(cursor_data_fato, cursor_id)
     if data_inicio and data_fim and data_inicio > data_fim:
         raise ValueError("data_inicio não pode ser posterior a data_fim.")
 
@@ -91,6 +113,7 @@ def _consultar(
             limite=limite_efetivo,
             cursor=cursor,
             coluna_cursor="id",
+            coluna_ordenacao=COLUNA_DATA,
             coluna_data=COLUNA_DATA if (data_inicio or data_fim) else None,
             data_inicio=data_inicio,
             data_fim=data_fim,
@@ -162,16 +185,19 @@ class CrimeService:
         tipo_entorpecente: Optional[str] = None,
         data_inicio: Optional[date] = None,
         data_fim: Optional[date] = None,
-        cursor: Optional[int] = None,
+        cursor_data_fato: Optional[date] = None,
+        cursor_id: Optional[int] = None,
         limit: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
-        Consulta geral com filtros dinâmicos (todos opcionais e combináveis) e paginação por cursor.
+        Consulta geral com filtros dinâmicos (todos opcionais e combináveis) e paginação
+        por cursor composto (`data_fato DESC, id DESC`).
 
         - `tipo_crime`: valor exato da coluna (maiúsculas e espaços extras normalizados).
         - Demais filtros de texto: igualdade exata, sem diferenciar maiúsculas/minúsculas
           (a entrada é normalizada para o padrão gravado pela ingestão).
         - `data_inicio` / `data_fim`: período inclusivo sobre `data_fato`.
+        - `cursor_data_fato` / `cursor_id`: devem ser informados juntos.
         """
         candidatos: Dict[str, Optional[str]] = {
             "municipio": _normalizar_texto(municipio),
@@ -190,7 +216,8 @@ class CrimeService:
             filtros=filtros,
             data_inicio=data_inicio,
             data_fim=data_fim,
-            cursor=cursor,
+            cursor_data_fato=cursor_data_fato,
+            cursor_id=cursor_id,
             limite=limit,
         )
 
@@ -198,7 +225,8 @@ class CrimeService:
     def listar_por_tipo(
         tipo: str,
         limit: Optional[int] = None,
-        cursor: Optional[int] = None,
+        cursor_data_fato: Optional[date] = None,
+        cursor_id: Optional[int] = None,
         municipio: Optional[str] = None,
         ais: Optional[str] = None,
         dia_semana: Optional[str] = None,
@@ -214,7 +242,7 @@ class CrimeService:
         data_fim: Optional[date] = None,
     ) -> Dict[str, Any]:
         """
-        Consulta específica por **um** tipo de crime com paginação por cursor.
+        Consulta específica por **um** tipo de crime com paginação por cursor composto.
 
         O valor de `tipo` deve ser exatamente uma das strings presentes na coluna
         `tipo_crime` (veja as constantes `TIPO_*` deste módulo).
@@ -237,7 +265,8 @@ class CrimeService:
             tipos=[tipo],
             data_inicio=data_inicio,
             data_fim=data_fim,
-            cursor=cursor,
+            cursor_data_fato=cursor_data_fato,
+            cursor_id=cursor_id,
             limite=limit,
         )
 
@@ -245,7 +274,8 @@ class CrimeService:
     def listar_por_tipos(
         tipos: Sequence[str],
         limit: Optional[int] = None,
-        cursor: Optional[int] = None,
+        cursor_data_fato: Optional[date] = None,
+        cursor_id: Optional[int] = None,
         municipio: Optional[str] = None,
         ais: Optional[str] = None,
         dia_semana: Optional[str] = None,
@@ -262,7 +292,7 @@ class CrimeService:
     ) -> Dict[str, Any]:
         """
         Consulta específica por **vários** tipos de crime (filtro `IN`), como
-        `TIPOS_OPERACIONAIS` e `TIPOS_COM_VITIMA`, com paginação por cursor.
+        `TIPOS_OPERACIONAIS` e `TIPOS_COM_VITIMA`, com paginação por cursor composto.
         """
         filtros = _montar_filtros_especificos(
             municipio=municipio,
@@ -282,16 +312,22 @@ class CrimeService:
             tipos=tipos,
             data_inicio=data_inicio,
             data_fim=data_fim,
-            cursor=cursor,
+            cursor_data_fato=cursor_data_fato,
+            cursor_id=cursor_id,
             limite=limit,
         )
 
     @staticmethod
     def listar_ocorrencias(
         limit: Optional[int] = None,
-        cursor: Optional[int] = None,
+        cursor_data_fato: Optional[date] = None,
+        cursor_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Consulta simples de ocorrências, sem filtros (mantida para compatibilidade).
         """
-        return _consultar(limite=limit, cursor=cursor)
+        return _consultar(
+            limite=limit,
+            cursor_data_fato=cursor_data_fato,
+            cursor_id=cursor_id,
+        )

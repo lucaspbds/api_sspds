@@ -19,7 +19,7 @@ Na fonte original, as informações estão espalhadas em dezenas de planilhas qu
 - **Carga com marca de conclusão**: uma carga só é considerada completa quando `periodo_dados` é preenchido, e falhas desfazem a carga parcial.
 - **Persistência** em PostgreSQL hospedado no Supabase, com histórico de cada execução da ingestão (`SUCESSO`, `PARCIAL` ou `FALHA`).
 - **Ingestão agendada** diariamente via GitHub Actions.
-- **API REST** (FastAPI) com documentação interativa em `/docs`.
+- **API REST** (FastAPI) com documentação interativa em [`https://api-sspds.onrender.com/docs`](https://api-sspds.onrender.com).
 
 ### Fonte dos dados, licença e escopo
 
